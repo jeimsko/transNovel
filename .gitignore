@@ -15,3 +15,19 @@ storage/
 # Python cache and logs
 __pycache__/
 *.log
+
+# Local-only tools/config
+.codex
+.vscode/
+settings.json
+
+# Local database
+transnovel.db
+*.db
+*.sqlite
+*.sqlite3
+
+# Mac mini local sync helpers
+.env.macmini-sync.example
+sync-macmini-db.sh
+sync-macmini-storage.sh
