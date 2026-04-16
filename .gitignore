@@ -31,3 +31,7 @@ transnovel.db
 .env.macmini-sync.example
 sync-macmini-db.sh
 sync-macmini-storage.sh
+
+# Optional local operation files
+ops/
+stop-local-mariadb.sh
