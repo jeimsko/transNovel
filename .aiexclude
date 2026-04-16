@@ -1,0 +1,11 @@
+.env
+.env.*
+.venv/
+.local/
+.node/
+node_modules/
+.next/
+logs/
+storage/
+__pycache__/
+*.log

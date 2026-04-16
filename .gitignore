@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+!.env.macmini-sync.example
+
+# Ignore large dependencies and environment folders
+.venv/
+.local/
+.node/
+node_modules/
+.next/
+logs/
+storage/
+
+# Python cache and logs
+__pycache__/
+*.log
