@@ -35,3 +35,23 @@ sync-macmini-storage.sh
 # Optional local operation files
 ops/
 stop-local-mariadb.sh
+
+# Local-only tools/config
+.codex
+.vscode/
+settings.json
+
+# Local database
+transnovel.db
+*.db
+*.sqlite
+*.sqlite3
+
+# Mac mini local sync helpers
+.env.macmini-sync.example
+sync-macmini-db.sh
+sync-macmini-storage.sh
+
+# Optional local operation files
+ops/
+stop-local-mariadb.sh
