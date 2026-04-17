@@ -167,3 +167,4 @@ python3 -m py_compile main.py
 - `thumbnail`은 DB에 원본 URL을 저장하고, 서버는 `/api/anime-thumbnails/{anime_id}`로 캐시 파일을 서빙한다.
 - 애니메이션 썸네일 캐시 파일은 `storage/anime_thumbnails`에 저장되며, 맥미니 스토리지 동기화에 포함된다.
 - 그래서 이 기능은 “새 항목 추가 + 기존 항목 갱신”의 의미로는 업서트가 맞고, 전체 운영 관점에서는 동기화라고 부르는 게 맞다.
+- 애니메이션 리스트의 `맥미니 업서트` 버튼은 `/api/anime-list/{anime_id}/sync-macmini`를 호출하고, 내부적으로 `sync-macmini-db.sh --anime-id`로 맥미니 DB에 반영한다.

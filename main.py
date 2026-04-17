@@ -9600,6 +9600,15 @@ class AnimeLibraryDeleteResponse(BaseModel):
     deleted: bool
 
 
+class AnimeLibraryMacMiniSyncResponse(BaseModel):
+    anime: AnimeLibraryResponse
+    anime_id: int
+    db_synced: bool
+    db_exit_code: int
+    db_summary: str | None = None
+    progress: dict | None = None
+
+
 def generate_manga_id(url: str) -> str:
     return hashlib.md5(url.encode('utf-8')).hexdigest()[:16]
 
@@ -12652,6 +12661,11 @@ async def refresh_anime_library_entry(anime_id: int):
     return await upsert_anime_library_entry(source_url)
 
 
+@app.post("/api/anime-list/{anime_id}/sync-macmini", response_model=AnimeLibraryMacMiniSyncResponse)
+def sync_anime_macmini(anime_id: int):
+    return sync_library_anime_to_macmini(anime_id)
+
+
 @app.delete("/api/anime-list/{anime_id}", response_model=AnimeLibraryDeleteResponse)
 def delete_anime_library_entry(anime_id: int):
     fetch_anime_library_row_by_id(anime_id)
@@ -13184,6 +13198,21 @@ def read_macmini_sync_progress(manga_id: str) -> dict | None:
         return None
 
 
+def get_anime_macmini_sync_progress_path(anime_id: int) -> str:
+    return os.path.join(BASE_DIR, ".local", "macmini_sync", f"anime_{anime_id}.json")
+
+
+def read_anime_macmini_sync_progress(anime_id: int) -> dict | None:
+    progress_path = get_anime_macmini_sync_progress_path(anime_id)
+    if not os.path.isfile(progress_path):
+        return None
+    try:
+        with open(progress_path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
 def sync_library_manga_to_macmini(manga_id: str) -> dict:
     manga = fetch_library_manga_by_id(manga_id)
 
@@ -13238,6 +13267,42 @@ def sync_library_manga_to_macmini(manga_id: str) -> dict:
         "db_summary": summarize_command_output(db_result.stdout, db_result.stderr),
         "storage_summary": summarize_command_output(storage_result.stdout, storage_result.stderr),
         "progress": read_macmini_sync_progress(manga_id),
+    }
+
+
+def sync_library_anime_to_macmini(anime_id: int) -> dict:
+    anime = fetch_anime_library_row_by_id(anime_id)
+
+    db_script_path = os.path.join(BASE_DIR, "sync-macmini-db.sh")
+    if not os.path.isfile(db_script_path):
+        raise HTTPException(status_code=500, detail="맥미니 DB 동기화 스크립트를 찾지 못했습니다.")
+
+    progress_path = get_anime_macmini_sync_progress_path(anime_id)
+    env_with_progress = dict(os.environ)
+    env_with_progress["TRANSNOVEL_SYNC_PROGRESS_PATH"] = progress_path
+
+    try:
+        db_result = subprocess.run(
+            [db_script_path, "--anime-id", str(anime_id)],
+            cwd=BASE_DIR,
+            capture_output=True,
+            text=True,
+            timeout=900,
+            check=False,
+            env=env_with_progress,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(status_code=504, detail=f"맥미니 DB 동기화 시간 초과: {exc}") from exc
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"맥미니 DB 동기화 실행 실패: {exc}") from exc
+
+    return {
+        "anime": anime,
+        "anime_id": anime_id,
+        "db_synced": db_result.returncode == 0,
+        "db_exit_code": int(db_result.returncode),
+        "db_summary": summarize_command_output(db_result.stdout, db_result.stderr),
+        "progress": read_anime_macmini_sync_progress(anime_id),
     }
 
 

@@ -42,6 +42,30 @@ export type AnimeLibraryDeleteResponse = {
   deleted: boolean;
 };
 
+export type AnimeLibraryMacMiniSyncResponse = {
+  anime: AnimeLibraryEntry;
+  anime_id: number;
+  db_synced: boolean;
+  db_exit_code: number;
+  db_summary: string | null;
+  progress?: {
+    stage?: "db" | "storage";
+    status?: "running" | "completed" | "failed";
+    updated_at?: string;
+    current_table?: string | null;
+    total_tables?: number | null;
+    done_tables?: number | null;
+    substage?: string | null;
+    substage_total_files?: number | null;
+    substage_transferred_files?: number | null;
+    overall_total_files?: number | null;
+    overall_transferred_files?: number | null;
+    last_file?: string | null;
+    anime_id?: number | null;
+    manga_id?: string | null;
+  } | null;
+};
+
 export type AddAnimeLibraryRequest = {
   url: string;
   episode_no?: number | null;

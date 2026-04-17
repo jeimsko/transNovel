@@ -6,6 +6,7 @@ import { useDeferredValue, useMemo, useState, type FormEvent } from "react";
 import {
   addAnimeLibraryEntry,
   deleteAnimeLibraryEntry,
+  syncAnimeLibraryMacMini,
 } from "../lib/request-anime-library";
 import type { AnimeLibraryEntry } from "../types";
 
@@ -119,6 +120,7 @@ export function AnimeListScreen({
     useState<(typeof ANIME_INITIAL_FILTERS)[number]>("전체");
   const [isSaving, setIsSaving] = useState(false);
   const [deletingAnimeId, setDeletingAnimeId] = useState<number | null>(null);
+  const [syncingAnimeId, setSyncingAnimeId] = useState<number | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(initialError ?? null);
   const deferredSearchQuery = useDeferredValue(searchQuery);
@@ -201,6 +203,29 @@ export function AnimeListScreen({
       setErrorMessage(error instanceof Error ? error.message : "애니메이션 삭제에 실패했습니다.");
     } finally {
       setDeletingAnimeId(null);
+    }
+  }
+
+  async function handleSyncAnimeMacMini(anime: AnimeLibraryEntry) {
+    setSyncingAnimeId(anime.id);
+    setErrorMessage(null);
+    setStatusMessage(null);
+
+    try {
+      const syncResult = await syncAnimeLibraryMacMini(anime.id);
+      if (syncResult.db_synced) {
+        setStatusMessage(
+          syncResult.db_summary?.trim() || `"${anime.title}" 항목을 맥미니에 업서트했습니다.`
+        );
+      } else {
+        setErrorMessage(
+          syncResult.db_summary?.trim() || `"${anime.title}" 항목의 맥미니 업서트에 실패했습니다.`
+        );
+      }
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "애니메이션 맥미니 업서트에 실패했습니다.");
+    } finally {
+      setSyncingAnimeId(null);
     }
   }
 
@@ -414,6 +439,14 @@ export function AnimeListScreen({
                       >
                         재생
                       </Link>
+                      <button
+                        type="button"
+                        onClick={() => handleSyncAnimeMacMini(anime)}
+                        disabled={syncingAnimeId === anime.id}
+                        className="rounded-full border border-[rgba(15,118,110,0.18)] bg-[rgba(255,255,255,0.92)] px-3 py-2.5 text-xs font-semibold text-[var(--accent-strong)] whitespace-nowrap shadow-[0_10px_24px_rgba(0,0,0,0.08)] transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {syncingAnimeId === anime.id ? "맥미니 업서트 중..." : "맥미니 업서트"}
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleDeleteAnime(anime)}

@@ -328,8 +328,10 @@ TABLE_PLANS = [
             "m3u8_url",
             "subtitle_url",
             "original_url",
+            "thumbnail",
             "is_watched",
             "reg_date",
+            "updated_at",
         ],
         "insert_columns": [
             "id",
@@ -337,16 +339,20 @@ TABLE_PLANS = [
             "m3u8_url",
             "subtitle_url",
             "original_url",
+            "thumbnail",
             "is_watched",
             "reg_date",
+            "updated_at",
         ],
         "update_columns": [
             "title",
             "m3u8_url",
             "subtitle_url",
             "original_url",
+            "thumbnail",
             "is_watched",
             "reg_date",
+            "updated_at",
         ],
     },
     {
@@ -737,26 +743,51 @@ def chunked(rows: list[dict], size: int) -> Iterable[list[dict]]:
         yield rows[index : index + size]
 
 
-def build_where_clause(table: str, manga_id: str | None) -> tuple[str, tuple]:
-    if not manga_id:
+def build_where_clause(
+    table: str,
+    manga_id: str | None = None,
+    anime_id: int | None = None,
+) -> tuple[str, tuple]:
+    if manga_id and anime_id is not None:
+        raise ValueError("manga_id and anime_id cannot be used together")
+
+    if not manga_id and anime_id is None:
         return "", ()
 
     if table == "manga_info":
+        if anime_id is not None:
+            return "", ()
         return " WHERE manga_id = %s", (manga_id,)
     if table == "manga_episode":
+        if anime_id is not None:
+            return "", ()
         return " WHERE manga_id = %s", (manga_id,)
     if table == "manga_image":
+        if anime_id is not None:
+            return "", ()
         return (
             " WHERE episode_id IN (SELECT id FROM manga_episode WHERE manga_id = %s)",
             (manga_id,),
         )
     if table == "manga_ocr_page":
+        if anime_id is not None:
+            return "", ()
         return " WHERE manga_id = %s", (manga_id,)
     if table == "manga_ocr_block":
+        if anime_id is not None:
+            return "", ()
         return (
             " WHERE page_id IN (SELECT id FROM manga_ocr_page WHERE manga_id = %s)",
             (manga_id,),
         )
+    if table == "anime_library":
+        if anime_id is not None:
+            return " WHERE id = %s", (anime_id,)
+        return "", ()
+    if table == "anime_library_episode":
+        if anime_id is not None:
+            return " WHERE anime_id = %s", (anime_id,)
+        return "", ()
 
     return "", ()
 
@@ -766,8 +797,9 @@ def fetch_rows(
     table: str,
     columns: list[str],
     manga_id: str | None = None,
+    anime_id: int | None = None,
 ) -> list[dict]:
-    where_clause, params = build_where_clause(table, manga_id)
+    where_clause, params = build_where_clause(table, manga_id, anime_id)
     sql = f"SELECT {', '.join(columns)} FROM {table}{where_clause}"
     with connection.cursor() as cursor:
         cursor.execute(sql, params)
@@ -813,9 +845,15 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Sync local TransNovel DB data to the Mac mini target DB."
     )
-    parser.add_argument(
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
         "--manga-id",
         help="Sync only the specified manga_id and related manga tables.",
+    )
+    group.add_argument(
+        "--anime-id",
+        type=int,
+        help="Sync only the specified anime_id and related anime tables.",
     )
     return parser.parse_args()
 
@@ -829,15 +867,25 @@ def main() -> int:
         with get_connection(SOURCE_CONFIG, autocommit=True) as source_connection:
             with get_connection(TARGET_CONFIG, autocommit=False) as target_connection:
                 try:
+                    sync_mode = "anime" if args.anime_id is not None else ("manga" if args.manga_id else None)
                     total_tables = sum(
                         1
                         for plan in TABLE_PLANS
-                        if not args.manga_id or plan["name"].startswith("manga_")
+                        if (
+                            not sync_mode
+                            or (
+                                sync_mode == "manga" and plan["name"].startswith("manga_")
+                            )
+                            or (
+                                sync_mode == "anime" and plan["name"].startswith("anime_")
+                            )
+                        )
                     )
                     done_tables = 0
                     write_progress(
                         {
                             "manga_id": args.manga_id,
+                            "anime_id": args.anime_id,
                             "stage": "db",
                             "status": "running",
                             "total_tables": total_tables,
@@ -848,7 +896,9 @@ def main() -> int:
                         reset_target_manga_ocr_rows(target_connection, args.manga_id)
 
                     for plan in TABLE_PLANS:
-                        if args.manga_id and not plan["name"].startswith("manga_"):
+                        if sync_mode == "manga" and not plan["name"].startswith("manga_"):
+                            continue
+                        if sync_mode == "anime" and not plan["name"].startswith("anime_"):
                             continue
 
                         write_progress(
@@ -865,6 +915,7 @@ def main() -> int:
                             plan["name"],
                             plan["select_columns"],
                             manga_id=args.manga_id,
+                            anime_id=args.anime_id,
                         )
                         copied = 0
                         for batch in chunked(rows, 200):
@@ -893,6 +944,8 @@ def main() -> int:
                         {
                             "stage": "db",
                             "status": "completed",
+                            "manga_id": args.manga_id,
+                            "anime_id": args.anime_id,
                             "total_tables": total_tables,
                             "done_tables": done_tables,
                         }
@@ -904,6 +957,8 @@ def main() -> int:
                         {
                             "stage": "db",
                             "status": "failed",
+                            "manga_id": args.manga_id,
+                            "anime_id": args.anime_id,
                         }
                     )
                     raise

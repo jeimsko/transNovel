@@ -4,6 +4,7 @@ import type {
   AnimeLibraryEntry,
   AnimeLibraryEntryResponse,
   AnimeLibraryListResponse,
+  AnimeLibraryMacMiniSyncResponse,
 } from "../types";
 
 const BACKEND_BASE_URL = process.env.BACKEND_BASE_URL ?? "http://127.0.0.1:8000";
@@ -139,4 +140,24 @@ export async function refreshAnimeLibraryEntry(
   }
 
   return data;
+}
+
+export async function syncAnimeLibraryMacMini(
+  animeId: number
+): Promise<AnimeLibraryMacMiniSyncResponse> {
+  const response = await fetch(
+    `${BACKEND_BASE_URL}/api/anime-list/${encodeURIComponent(String(animeId))}/sync-macmini`,
+    {
+      method: "POST",
+    }
+  );
+  const data = (await response.json()) as
+    | AnimeLibraryMacMiniSyncResponse
+    | AnimeLibraryErrorResponse;
+
+  if (!response.ok) {
+    throw new Error(readErrorDetail(data) || "애니메이션 맥미니 업서트에 실패했습니다.");
+  }
+
+  return data as AnimeLibraryMacMiniSyncResponse;
 }
