@@ -92,6 +92,7 @@ export function AnimePlayerScreen({
   anime: initialAnime,
 }: AnimePlayerScreenProps) {
   const router = useRouter();
+  const playerShellRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<any>(null);
   const subtitleOverlayRef = useRef<HTMLDivElement | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
@@ -100,14 +101,20 @@ export function AnimePlayerScreen({
   const [deletingAnime, setDeletingAnime] = useState(false);
   const [refreshingAnime, setRefreshingAnime] = useState(false);
   const [subtitleEnabled, setSubtitleEnabled] = useState(true);
+  const [continuousPlayback, setContinuousPlayback] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isPlaying, setIsPlaying] = useState(false);
   const [notice, setNotice] = useState<AnimePlayerNotice | null>(null);
   const [episodePage, setEpisodePage] = useState(0);
   const [isPending, startTransition] = useTransition();
+  const autoplayNextRef = useRef(false);
 
   useEffect(() => {
     setAnime(initialAnime);
     setCurrentEpisodeIndex(0);
     setEpisodePage(0);
+    setIsPlaying(false);
+    autoplayNextRef.current = false;
   }, [initialAnime]);
 
   useEffect(() => {
@@ -131,6 +138,26 @@ export function AnimePlayerScreen({
       }
     };
   }, [notice]);
+
+  useEffect(() => {
+    const syncFullscreenState = () => {
+      const fullscreenDocument = document as Document & {
+        webkitFullscreenElement?: Element | null;
+      };
+      const fullscreenElement =
+        document.fullscreenElement ?? fullscreenDocument.webkitFullscreenElement ?? null;
+      setIsFullscreen(fullscreenElement === playerShellRef.current);
+    };
+
+    syncFullscreenState();
+    document.addEventListener("fullscreenchange", syncFullscreenState);
+    document.addEventListener("webkitfullscreenchange", syncFullscreenState as EventListener);
+
+    return () => {
+      document.removeEventListener("fullscreenchange", syncFullscreenState);
+      document.removeEventListener("webkitfullscreenchange", syncFullscreenState as EventListener);
+    };
+  }, []);
 
   const episodes = useMemo(
     () =>
@@ -172,11 +199,118 @@ export function AnimePlayerScreen({
     setNotice({ kind, message });
   }
 
+  async function toggleFullscreen() {
+    const shell = playerShellRef.current;
+    if (!shell) {
+      return;
+    }
+
+    const fullscreenDocument = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: (() => Promise<void> | void) | undefined;
+    };
+
+    const fullscreenElement =
+      document.fullscreenElement ?? fullscreenDocument.webkitFullscreenElement ?? null;
+    const isActive = fullscreenElement === shell;
+
+    try {
+      if (isActive) {
+        if (document.exitFullscreen) {
+          await document.exitFullscreen();
+        } else if (fullscreenDocument.webkitExitFullscreen) {
+          await fullscreenDocument.webkitExitFullscreen();
+        }
+        return;
+      }
+
+      if (shell.requestFullscreen) {
+        await shell.requestFullscreen();
+        return;
+      }
+
+      const webkitShell = shell as HTMLDivElement & {
+        webkitRequestFullscreen?: () => Promise<void> | void;
+      };
+      if (webkitShell.webkitRequestFullscreen) {
+        await webkitShell.webkitRequestFullscreen();
+      }
+    } catch {
+      showNotice("전체화면 전환에 실패했습니다.", "error");
+    }
+  }
+
   // 👇 [추가된 부분] 원래 주소를 FastAPI 프록시 주소로 감쌉니다.
   const FASTAPI_HOST = "http://localhost:8000"; // (나중에 맥 미니 IP로 변경할 부분)
   const proxiedUrl = currentEpisode.m3u8_url
     ? `${FASTAPI_HOST}/api/proxy/m3u8?url=${encodeURIComponent(currentEpisode.m3u8_url)}`
     : "";
+
+  useEffect(() => {
+    if (autoplayNextRef.current) {
+      autoplayNextRef.current = false;
+      setIsPlaying(true);
+      return;
+    }
+
+    setIsPlaying(false);
+  }, [proxiedUrl]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let retries = 0;
+
+    const applyMediaAttributes = () => {
+      if (cancelled) {
+        return;
+      }
+
+      const media =
+        playerRef.current?.nativeEl ?? playerRef.current?.shadowRoot?.querySelector?.("video");
+
+      if (!media) {
+        if (retries < 20) {
+          retries += 1;
+          window.setTimeout(applyMediaAttributes, 100);
+        }
+        return;
+      }
+
+      try {
+        media.setAttribute("controlsList", "nofullscreen noremoteplayback nodownload");
+      } catch {
+        // 일부 브라우저는 controlsList를 속성으로만 지원하므로 무시합니다.
+      }
+
+      try {
+        const controlsList = media.controlsList as
+          | { add?: (...tokens: string[]) => void }
+          | undefined;
+        controlsList?.add?.("nofullscreen");
+        controlsList?.add?.("noremoteplayback");
+      } catch {
+        // controlsList 토큰 API를 지원하지 않아도 다른 방식이 동작합니다.
+      }
+
+      try {
+        media.disablePictureInPicture = true;
+      } catch {
+        // readonly 환경이면 무시합니다.
+      }
+
+      try {
+        media.disableRemotePlayback = true;
+      } catch {
+        // readonly 환경이면 무시합니다.
+      }
+    };
+
+    applyMediaAttributes();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [proxiedUrl]);
 
   useEffect(() => {
     const overlay = subtitleOverlayRef.current;
@@ -236,9 +370,27 @@ export function AnimePlayerScreen({
     };
   }, [currentEpisode.subtitle_url, subtitleEnabled]);
 
-  function handleSelectEpisode(nextEpisodeIndex: number) {
+  function handleSelectEpisode(nextEpisodeIndex: number, shouldPlay = false) {
+    autoplayNextRef.current = shouldPlay;
+    setIsPlaying(shouldPlay);
     setCurrentEpisodeIndex(nextEpisodeIndex);
     setEpisodePage(Math.floor(nextEpisodeIndex / EPISODES_PER_PAGE));
+  }
+
+  function handleEnded() {
+    if (!continuousPlayback) {
+      setIsPlaying(false);
+      return;
+    }
+
+    const nextEpisodeIndex = currentEpisodeIndex + 1;
+    if (nextEpisodeIndex >= episodes.length) {
+      setIsPlaying(false);
+      showNotice("마지막 회차입니다.", "info");
+      return;
+    }
+
+    handleSelectEpisode(nextEpisodeIndex, true);
   }
 
   async function handleDeleteAnime() {
@@ -431,7 +583,10 @@ export function AnimePlayerScreen({
 
           <div className="grid gap-6 xl:grid-cols-[minmax(0,1.55fr)_380px]">
             <div className="flex min-w-0 flex-col gap-4">
-              <div className="anime-player-shell overflow-hidden rounded-[1.7rem] border border-white/10 bg-[#081114] shadow-[0_24px_80px_rgba(8,17,20,0.3)]">
+              <div
+                ref={playerShellRef}
+                className="anime-player-shell overflow-hidden rounded-[1.7rem] border border-white/10 bg-[#081114] shadow-[0_24px_80px_rgba(8,17,20,0.3)]"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3 text-xs font-semibold tracking-[0.2em] text-white/72 uppercase">
                   <span className="max-w-[70%] truncate" title={currentEpisode.episode_title}>
                     {currentEpisode.episode_title}
@@ -444,11 +599,16 @@ export function AnimePlayerScreen({
                     key={proxiedUrl}
                     src={proxiedUrl}
                     crossOrigin="anonymous"
-                    playing={false}
+                    playing={isPlaying}
                     controls={true}
+                    disablePictureInPicture={true}
+                    disableRemotePlayback={true}
                     width="100%"
                     height="100%"
                     playsInline={true}
+                    onPlaying={() => setIsPlaying(true)}
+                    onPause={() => setIsPlaying(false)}
+                    onEnded={handleEnded}
                     config={{
                       hls: {
                         enableWorker: true,
@@ -567,6 +727,25 @@ export function AnimePlayerScreen({
                     >
                       {currentEpisode.subtitle_url ? (subtitleEnabled ? "자막 ON" : "자막 OFF") : "자막 없음"}
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setContinuousPlayback((current) => !current)}
+                      aria-pressed={continuousPlayback}
+                      className={`rounded-full border px-3 py-1 text-sm font-semibold transition ${
+                        continuousPlayback
+                          ? "border-[rgba(15,118,110,0.2)] bg-[rgba(15,118,110,0.12)] text-[var(--accent-strong)] hover:bg-[rgba(15,118,110,0.16)]"
+                          : "border-[var(--line)] bg-white text-[var(--muted)] hover:bg-[rgba(19,36,43,0.04)]"
+                      }`}
+                    >
+                      {continuousPlayback ? "연속 재생 ON" : "연속 재생 OFF"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={toggleFullscreen}
+                      className="rounded-full border border-[rgba(15,118,110,0.2)] bg-[rgba(15,118,110,0.12)] px-3 py-1 text-sm font-semibold text-[var(--accent-strong)] transition hover:bg-[rgba(15,118,110,0.16)]"
+                    >
+                      {isFullscreen ? "전체화면 종료" : "전체화면"}
+                    </button>
                     <div className="rounded-full border border-[var(--line)] bg-white px-3 py-1 text-sm font-semibold text-[var(--accent-strong)]">
                       {isPending ? "전환 중" : "실시간"}
                     </div>
@@ -586,7 +765,7 @@ export function AnimePlayerScreen({
                       >
                         <button
                           type="button"
-                          onClick={() => handleSelectEpisode(index)}
+                          onClick={() => handleSelectEpisode(index, false)}
                           aria-pressed={isActive}
                           className={`min-w-0 flex-1 rounded-[1.25rem] border px-4 py-4 text-left transition ${
                             isActive
